@@ -979,10 +979,13 @@ export function host(PREFIX){
       ctx.fillStyle = '#fff'; rrect(x - w / 2, y - r, w, r * 2, r * .5); ctx.fill(); ctx.stroke();
       ctx.fillStyle = INK; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(KB[sym], x, y + 1); return w;
     }
-    const col = sym === 'A' ? '#fff' : sym === 'B' ? '#5c6075' : sym === '⌂' ? '#dfe8f8' : sym === '↻' ? '#ff4f8b' : sym === '◎' ? '#4cc9f0' : '#e3e4ea';
-    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.28); ctx.fill(); ctx.stroke();
+    // mesmas cores e formatos do controle no celular
+    const col = {A: '#ff4f8b', B: '#ffd23f', '⌂': '#4cc9f0', '↻': '#ff8a1f', '◎': '#4cc9f0', '1': '#14a37f', '2': '#14a37f', '+': '#5c4aa6', '−': '#5c4aa6'}[sym] || '#5c4aa6';
+    ctx.fillStyle = col; ctx.beginPath();
+    if (sym === 'A' || sym === '1' || sym === '2') rrect(x - r, y - r, r * 2, r * 2, r * .62); else if (sym === 'B') rrect(x - r * 1.2, y - r * .8, r * 2.4, r * 1.6, r * .5); else ctx.arc(x, y, r, 0, 6.28);
+    ctx.fill(); ctx.stroke();
     ctx.font = (r * 1.15) + 'px "Lilita One", system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = sym === 'B' || sym === '↻' ? '#fff' : sym === '⌂' ? '#2f6fd6' : '#4a4e5c'; ctx.fillText(sym, x, y + r * .06); return r * 2;
+    ctx.fillStyle = sym === 'B' ? INK : '#fff'; ctx.fillText(sym, x, y + r * .06); return sym === 'B' ? r * 2.4 : r * 2;
   }
   const kbMode = () => !players.some(p => p.conn);
   function legend(items){
@@ -1012,13 +1015,18 @@ export function host(PREFIX){
       ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 38); ctx.lineTo(10, 29); ctx.lineTo(18, 45); ctx.lineTo(26, 41); ctx.lineTo(18, 25); ctx.lineTo(30, 24); ctx.closePath(); ctx.fill(); ctx.stroke();
       ctx.rotate(.25); text(String(i + 1), 34, 46, 20, '#fff'); ctx.restore(); });
   }
-  function drawRemoteIcon(x, y, s, rot){
+  function drawRemoteIcon(x, y, s, rot){ // ícone do controle Sportec
     ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ol(5);
-    ctx.fillStyle = '#fbfbfd'; rrect(-s * .2, -s * .7, s * .4, s * 1.4, s * .14); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#9aa0ad'; ctx.fillRect(-s * .03, -s * .55, s * .06, s * .2); ctx.fillRect(-s * .1, -s * .48, s * .2, s * .06);
-    ctx.fillStyle = '#e3e4ea'; ol(3); ctx.beginPath(); ctx.arc(0, -s * .18, s * .09, 0, 6.28); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = INK; ctx.font = (s * .1) + 'px "Lilita One"'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('A', 0, -s * .17);
-    ctx.fillStyle = '#4cc9f0'; for (let k = 0; k < 4; k++) ctx.fillRect(-s * .12 + k * s * .065, s * .58, s * .04, s * .025);
+    const w = s * .46, h = s * 1.4;
+    ctx.save(); rrect(-w / 2, -h / 2, w, h, w * .45); ctx.clip();
+    const g = ctx.createLinearGradient(0, -h / 2, 0, h / 2); g.addColorStop(0, '#3c2b8a'); g.addColorStop(1, '#1f1650'); ctx.fillStyle = g; ctx.fillRect(-w, -h, w * 2, h * 2);
+    ctx.rotate(-.25); ctx.fillStyle = '#ffb02e'; ctx.fillRect(-w, s * .05, w * 2, s * .09); ctx.restore();
+    rrect(-w / 2, -h / 2, w, h, w * .45); ctx.stroke();
+    ol(3); ctx.fillStyle = '#4cc9f0'; ctx.beginPath(); ctx.arc(0, -s * .42, s * .12, 0, 6.28); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffd23f'; ctx.beginPath(); ctx.arc(0, -s * .42, s * .035, 0, 6.28); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ff4f8b'; rrect(-s * .1, -s * .22, s * .2, s * .18, s * .06); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = (s * .12) + 'px "Lilita One"'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('A', 0, -s * .125);
+    ctx.fillStyle = '#14a37f'; [-1, 1].forEach(k => { rrect(k * s * .09 - s * .05, s * .3, s * .1, s * .1, s * .03); ctx.fill(); ctx.stroke(); });
     ctx.restore();
   }
   function drawParticles(){

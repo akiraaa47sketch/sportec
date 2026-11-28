@@ -1,5 +1,5 @@
 /* =====================================================
-   CONTROLE (celular) — estilo remote, só letras.
+   CONTROLE (celular) — design próprio do Sportec, só letras.
    Envia orientação integrada do giroscópio (yaw/pitch),
    golpes (pico de rotação) e botões. O computador faz a
    calibração e o mapeamento para a tela.
@@ -12,7 +12,6 @@ const now = () => performance.now();
 export function controller(code, PREFIX){
   $('ctrl').hidden = false;
   $('sCode').textContent = code.toUpperCase();
-  const leds = [...document.querySelectorAll('#leds i')];
   let conn = null, started = false, sentRdy = false, reloadMode = false, gyro = false, seq = 0, bseq = 0;
   let up = [0, 0, 1], pAx = [1, 0, 0], bias = [0, 0, 0], yaw = 0, pitch = 0, tilt = 0, lastT = 0;
   let sw = null, swLast = 0, swHold = 0, still = null;
@@ -28,23 +27,23 @@ export function controller(code, PREFIX){
   const peer = new Peer();
   peer.on('open', () => {
     conn = peer.connect(PREFIX + code, {serialization: 'json'});
-    conn.on('open', () => { $('pwr').classList.add('ok'); if (started) ready(); });
+    conn.on('open', () => { $('dotS').classList.add('ok'); if (started) ready(); });
     conn.on('data', onHost);
-    conn.on('close', () => { $('pwr').classList.remove('ok'); showStart('Desconectado', true); });
+    conn.on('close', () => { $('dotS').classList.remove('ok'); showStart('Desconectado', true); });
   });
   peer.on('error', () => showStart('Sala não encontrada', true));
 
   function ready(){ if (sentRdy || !conn || !conn.open) return; sentRdy = true; sendX({t: 'rdy', g: gyro ? 1 : 0}); }
   function onHost(d){
-    if (d.t === 'hello'){ leds.forEach((l, i) => l.classList.toggle('lit', i === d.slot)); $('cst').textContent = 'J' + (d.slot + 1); }
+    if (d.t === 'hello'){ const sb = $('slotB'); sb.textContent = 'J' + (d.slot + 1); sb.className = 'p' + d.slot; }
     else if (d.t === 'hit') vib(25);
     else if (d.t === 'pt') vib(d.w ? [40, 50, 40] : 90);
     else if (d.t === 'rum') vib(d.ms || 20);
     else if (d.t === 'full') showStart('Sala cheia', true);
-    else if (d.t === 'lay') document.querySelectorAll('#remote [data-b]').forEach(el => el.classList.toggle('off', !d.on.includes(el.dataset.b)));
+    else if (d.t === 'lay') document.querySelectorAll('#pad [data-b]').forEach(el => el.classList.toggle('off', !d.on.includes(el.dataset.b)));
     else if (d.t === 'still'){
       if (!gyro){ sendX({t: 'calok', ok: 0}); return; }
-      still = {buf: [], t0: now()}; $('leds').classList.add('blink');
+      still = {buf: [], t0: now()}; $('badge').classList.add('blink');
     }
   }
 
@@ -70,7 +69,7 @@ export function controller(code, PREFIX){
     const msd = Math.sqrt(Math.max(...sd)), ok = msd < 3.5 && Math.hypot(...mean) < 12, late = t - still.t0 > 9000;
     if (ok || (late && msd < 12) || t - still.t0 > 12000){
       if (ok || (late && msd < 12)) bias = mean;
-      still = null; $('leds').classList.remove('blink'); sendX({t: 'calok', ok: ok ? 1 : 0}); vib([30, 40, 30]);
+      still = null; $('badge').classList.remove('blink'); sendX({t: 'calok', ok: ok ? 1 : 0}); vib([30, 40, 30]);
     }
   }
   function onMotion(e){
@@ -111,7 +110,7 @@ export function controller(code, PREFIX){
     setTimeout(ready, 600);
   };
 
-  document.querySelectorAll('#remote [data-b]').forEach(el => {
+  document.querySelectorAll('#pad [data-b]').forEach(el => {
     const b = el.dataset.b;
     const dn = e => { e.preventDefault(); if (held[b]) return; held[b] = 1; el.classList.add('on'); vib(8); sendX({t: 'b', b, d: 1, id: ++bseq}); };
     const upf = () => { if (!held[b]) return; held[b] = 0; el.classList.remove('on'); sendX({t: 'b', b, d: 0, id: ++bseq}); };
