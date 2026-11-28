@@ -1310,7 +1310,7 @@ export function host(PREFIX){
     if (hots[focus] && hots[focus].nofocus) navFocus('R');
   }
 
-  if (new URLSearchParams(location.search).has('dev')) window.SPORTEC = {players, launch, requestGame, swing, onBtn, startGame, enterCustom, chars, looks, get S(){ return S; }, get phase(){ return phase; }, get calOn(){ return calOn; }, get calStep(){ return calStep; }, onData, get ready(){ return ready3d; }, get msg(){ return msg; }, aimOf, setTab: k => { custTab = k; }};
+  if (new URLSearchParams(location.search).has('dev')) window.SPORTEC = {players, launch, requestGame, swing, onBtn, startGame, enterCustom, chars, looks, get S(){ return S; }, get phase(){ return phase; }, get calOn(){ return calOn; }, get calStep(){ return calStep; }, onData, get ready(){ return ready3d; }, get msg(){ return msg; }, aimOf, ball, setTab: k => { custTab = k; }};
 
   let last = now();
   (function loop(t){ const dt = Math.min(.04, Math.max(0, (t - last) / 1000)); last = t; update(dt); render3d(dt); render2d(); requestAnimationFrame(loop); })(last);
