@@ -43,7 +43,7 @@ export function host(PREFIX){
   /* ---- estado ---- */
   const mkCal = () => ({yc: 0, pc: 0, sx: 20, sy: 13, smax: 700, ok: false, lefty: false});
   const mkPl = () => ({conn: null, rdy: false, gyro: false, cal: mkCal(), raw: {y: 0, p: 0, l: 0, k: 0, h: ''}, rh: [], nx: 0, ny: 0, fx: OneEuro(), fy: OneEuro(),
-    cx: -99, cy: -99, ch: [], cmt: 0, btn: {}, bT: 0, lastB: 0, dp: 0, tx: 0, px: 0, hitX: 0, hist: [], sw: 0, cool: 0, lastId: 0, ai: {on: false}, lay: null, needCenter: false, needEntry: false});
+    cx: -99, cy: -99, ch: [], cmt: 0, btn: {}, bT: 0, lastB: 0, dp: 0, tx: 0, px: 0, hitX: 0, hist: [], sw: 0, cool: 0, lastId: 0, ai: {on: false}, lay: null, needCenter: false, needEntry: false, lastN: 0});
   const players = [mkPl(), mkPl()];
   let score = [0, 0], server = 0, phase = 'lobby', timer = 0, tNow = 0, msg = null, particles = [], marks = [], pops = [], toastO = null;
   const ball = {x: 0, y: .35, z: .1, vx: 0, vy: 0, vz: 0, h: 0, bOwn: 0, bOpp: 0, serve: true};
@@ -103,6 +103,7 @@ export function host(PREFIX){
   function onData(i, d){
     const pl = players[i];
     if (d.t === 'm'){
+      if (d.n){ if (d.n <= pl.lastN) return; pl.lastN = d.n; } // descarta pacote fora de ordem
       pl.raw = d; pl.gyro = !!d.g; pl.rh.push({t: now(), y: d.y, p: d.p}); if (pl.rh.length > 40) pl.rh.shift();
       if (pl.needCenter && d.g){ pl.cal.yc = d.y; pl.cal.pc = d.p; pl.needCenter = false; }
       if (pl.btn.B && !(d.h || '').includes('B') && now() - pl.bT > 250) onBtn(i, 'B', false);
@@ -1229,6 +1230,7 @@ export function host(PREFIX){
       text('✔ Pronto!', W / 2, H * .47, 90 * pulse, '#7dff9b', -.03);
     }
     if (calMsg) text(calMsg, W / 2, H * .3, 34, '#ff4f8b');
+    { const src = {o: 'orientação', g: 'giroscópio', a: 'acelerômetro'}[pl.raw.s] || '?'; text('sensor: ' + src + ' · ' + pl.raw.y.toFixed(1) + '° / ' + pl.raw.p.toFixed(1) + '°', 14, H - 24, 16, '#a99bd9', 0, 'left'); }
     if (calMode !== 'entry'){ chip('⌂', W - 150, H - 40, 18); text(calMode === 'game' ? 'Cancelar' : 'Sair', W - 125, H - 40, 24, '#fff', 0, 'left'); }
   }
   function drawToast(){
