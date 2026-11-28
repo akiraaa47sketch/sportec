@@ -43,7 +43,7 @@ export function host(PREFIX){
   /* ---- estado ---- */
   const mkCal = () => ({yc: 0, pc: 0, sx: 20, sy: 13, smax: 700, ok: false, lefty: false});
   const mkPl = () => ({conn: null, rdy: false, gyro: false, cal: mkCal(), raw: {y: 0, p: 0, l: 0, k: 0, h: ''}, rh: [], nx: 0, ny: 0, fx: OneEuro(), fy: OneEuro(),
-    cx: -99, cy: -99, ch: [], cmt: 0, btn: {}, bT: 0, lastB: 0, dp: 0, tx: 0, px: 0, hitX: 0, hist: [], sw: 0, cool: 0, lastId: 0, ai: {on: false}, lay: null, needCenter: false, needEntry: false, lastN: 0});
+    cx: -99, cy: -99, ch: [], cmt: 0, btn: {}, bT: 0, lastB: 0, dp: 0, tx: 0, px: 0, hitX: 0, hist: [], sw: 0, cool: 0, lastId: 0, ai: {on: false}, lay: null, needCenter: false, needEntry: false, lastN: 0, nh: [], q: null});
   const players = [mkPl(), mkPl()];
   let score = [0, 0], server = 0, phase = 'lobby', timer = 0, tNow = 0, msg = null, particles = [], marks = [], pops = [], toastO = null;
   const ball = {x: 0, y: .35, z: .1, vx: 0, vy: 0, vz: 0, h: 0, bOwn: 0, bOpp: 0, serve: true};
@@ -130,7 +130,8 @@ export function host(PREFIX){
     const tot = Math.abs(d.h) + Math.abs(d.v) + 1;
     let h = clamp(d.h / tot * 1.4, -1, 1) * (Math.sign(c.sx) || 1); if (c.lefty) h = -h;
     const v = clamp(d.v / tot * 1.4, -1, 1) * (Math.sign(c.sy) || 1);
-    swing(i, pw, h, v);
+    const hd = d.h * (Math.sign(c.sx) || 1) * (c.lefty ? -1 : 1);
+    swing(i, pw, h, v, hd);
   }
   function onBtn(i, b, down){
     const pl = players[i];
@@ -244,30 +245,47 @@ export function host(PREFIX){
     const s = side(p), b = ball, zl = p ? L - b.z : b.z, xl = s * b.x;
     return phase === 'rally' && b.h === 1 - p && b.bOpp >= 1 && b.vz * s < 0 && zl > -.95 && zl < .6 && b.y < .85 && Math.abs(xl - players[p].hitX) < .42;
   }
-  function swing(p, pw, h = 0, v = 0){
+  /* mira (-1 esquerda … 1 direita, do ponto de vista do jogador): onde apontava ms atrás */
+  function aimOf(p, ms){
+    const pl = players[p]; let a = 0;
+    if (pl.conn && pl.gyro){ const t = now() - ms; a = pl.nx; for (let k = pl.nh.length - 1; k >= 0; k--) if (pl.nh[k].t <= t){ a = pl.nh[k].x; break; } }
+    else if (pl.conn) a = pl.raw.l;
+    else if (p === 0){ if (keys.ArrowLeft || keys.ArrowRight) a = (keys.ArrowRight ? .7 : 0) - (keys.ArrowLeft ? .7 : 0); else if (now() - mouse.t < 4000) a = mouse.x / W * 2 - 1; }
+    a = clamp(a, -1, 1); return p === 1 ? -a : a;
+  }
+  /* forehand ou backhand: pelo sentido do balanço (destro: direita→esquerda = forehand); sem dado, pelo lado da bola */
+  const strokeOf = (hd, ballRight) => (hd !== null && Math.abs(hd) > 8) ? (hd < 0 ? 'fore' : 'back') : (ballRight ? 'fore' : 'back');
+  function swing(p, pw, h = 0, v = 0, hd = null){
     const pl = players[p];
     if (calOn || paused || !inGame()) return;
-    if (pl.cool > 0) return; pl.cool = .4; pl.sw = 1;
+    if (pl.cool > 0) return; pl.cool = .35; pl.sw = 1;
     pl.hitX = pl.ai.on ? pl.px + rnd(-.12, .12) : histAt(pl, pl.conn ? 140 : 60);
-    if (sport !== 'pong'){ if (phase === 'play') SP[sport].swing(p, pw, h, v); return; }
-    const c = chars[p]; if (c) c.action(side(p) * ball.x >= pl.px - .05 ? 'fore' : 'back');
+    if (sport !== 'pong'){ if (phase === 'play') SP[sport].swing(p, pw, h, v, hd); return; }
+    const c = chars[p]; if (c) c.action(strokeOf(hd, side(p) * ball.x >= pl.px - .05));
     if (phase === 'serve' && server === p) doServe(p, pw, h);
-    else if (canHit(p)){ const xl = side(p) * ball.x; pl.hitX += (xl - pl.hitX) * .25; doHit(p, pw, h); }
+    else if (canHit(p)) doHit(p, pw, h, hd, null);
+    else if (phase === 'rally' && ball.h === 1 - p) pl.q = {pw, h, hd, t: 0}; // golpe adiantado: guarda e rebate quando a bola chegar
   }
   function doServe(p, pw, d){
     const s = side(p), x0 = clamp(players[p].hitX, -.6, .6), k = .9 + .3 * pw;
     Object.assign(ball, {x: s * x0, y: .35, z: p ? L - .1 : .1, vx: s * clamp(d * .5, -.5, .5), vy: 0, vz: s * 2.43 * k, h: p, bOwn: 0, bOpp: 0, serve: true});
     phase = 'rally'; send(p, {t: 'hit'}); sparks(P(ball.x, ball.y, ball.z), 8);
   }
-  function doHit(p, pw, d){
-    const s = side(p), b = ball, xl = s * b.x, zl = p ? L - b.z : b.z, px = players[p].hitX, off = xl - px, drop = players[p].btn.B;
+  function doHit(p, pw, d, hd, wait){
+    const s = side(p), b = ball, xl = s * b.x, zl = p ? L - b.z : b.z, pl = players[p], drop = pl.btn.B;
+    pl.q = null;
+    // qualidade do tempo: golpe guardado muito cedo, ou bola já passando do ponto ideal
+    const q = wait !== null ? 1 - clamp((wait - .15) / .35, 0, 1) * .6 : 1 - clamp((-.15 - zl) / .8, 0, 1) * .6;
+    // mira pela direção do balanço (graus), sempre dentro da mesa; erro só cresce com tempo ruim
+    const aim = hd !== null ? clamp(hd / 110, -1, 1) : clamp(d, -1, 1);
+    const tx = clamp(aim * .55 + pl.px * .12 + rnd(-1, 1) * (1 - q) * .3, -.68, .68);
     const T = drop ? .78 : .85 - .35 * pw;
-    const tx = clamp(px * .3 + off * 4.5 + d * .5, -1.3, 1.3);
-    const tz = drop ? L * (.58 + .07 * pw) : L * (.62 + .33 * pw) + rnd(-.12, .12) * pw;
+    const tz = drop ? L * (.58 + .07 * pw) : L * (.64 + .28 * pw) + rnd(-.05, .05) + (1 - q) * rnd(-.15, .3);
+    const off = q > .85 ? 0 : 1;
     const vzl = (tz - zl) / T, vxl = (tx - xl) / T, vyl = (G * T * T / 2 - b.y) / T;
     b.vx = s * vxl; b.vz = s * vzl; b.vy = vyl; b.h = p; b.bOwn = b.bOpp = 0; b.serve = false;
     shake = 2 + pw * 3; sparks(P(b.x, b.y, b.z), 10 + pw * 14); send(p, {t: 'hit'});
-    if (!players[p].ai.on){ const q = P(b.x, b.y + .15, b.z); if (Math.abs(off) < .08) pop('Perfeito!', q.x, q.y, '#7dff9b'); else if (drop) pop('Curta', q.x, q.y); else if (pw > .85) pop('Smash!', q.x, q.y, '#ffd23f'); }
+    if (!players[p].ai.on){ const pp = P(b.x, b.y + .15, b.z), q = pp; if (!off) pop('Perfeito!', q.x, q.y, '#7dff9b'); else if (drop) pop('Curta', q.x, q.y); else if (pw > .85) pop('Smash!', q.x, q.y, '#ffd23f'); }
   }
   function react(w){ const l = 1 - w; if (chars[w]) chars[w].action('pump'); if (chars[l]) chars[l].action('miss'); }
   function endPoint(w, why){
@@ -345,7 +363,7 @@ export function host(PREFIX){
     start(){
       const mk = i => ({x: 0, z: i ? CL + .8 : -.8, tx: 0, tz: i ? CL + .8 : -.8, hand: 1, aiTau: .1});
       S = {pts: [0, 0], gm: [0, 0], srv: 0, side: 0, flt: 0, st: 'serve', t: 0, tossT: 0, cpuT: .53, rally: 0, done: -1,
-        b: {x: 0, y: 1, z: 0, vx: 0, vy: 0, vz: 0, h: 0, bn: 0, sv: true}, pp: [mk(0), mk(1)], trail: []};
+        b: {x: 0, y: 1, z: 0, vx: 0, vy: 0, vz: 0, h: 0, bn: 0, sv: true}, pp: [mk(0), mk(1)], trail: [], q: [null, null]};
       this.placeServe();
     },
     setPos(i, lx, lz){ const w = loc(i, lx, lz), q = S.pp[i]; q.x = q.tx = w.x; q.z = q.tz = w.z; },
@@ -357,12 +375,27 @@ export function host(PREFIX){
       Object.assign(S.b, {x: hw.x, y: 1.0, z: hw.z, vx: 0, vy: 0, vz: 0, h: s, bn: 0, sv: true});
       chars.forEach(c => c && (c.act = null));
     },
-    swing(p, pw, h, v){
+    swing(p, pw, h, v, hd = null){
       if (S.st === 'serve' && p === S.srv){ this.toss(); return; }
-      if (S.st === 'toss' && p === S.srv){ this.serveHit(pw, h); return; }
-      const b = S.b, q = S.pp[p], Lb = loc(p, b.x, b.z), Lq = loc(p, q.x, q.z);
-      if (chars[p]) chars[p].action(Lb.x - Lq.x >= 0 ? 'fore' : 'back');
-      if (S.st === 'rally') this.tryHit(p, pw, h, v, !!players[p].btn.B);
+      if (S.st === 'toss' && p === S.srv){ this.serveHit(pw, aimOf(p, 200)); return; }
+      const q = S.pp[p], st = strokeOf(hd, q.hand > 0), hand = st === 'fore' ? 1 : -1;
+      if (chars[p]) chars[p].action(st);
+      if (S.st !== 'rally') return;
+      const o = {pw, v, hd, lob: !!players[p].btn.B, aim: aimOf(p, 260), wait: null};
+      const c = this.contact(p);
+      if (c && c.dz <= .35){ this.tryHit(p, o, c); return; }
+      if (S.b.h === p) return;
+      // golpe adiantado: guarda e, se você escolheu o outro lado, o personagem dá o passo para ele
+      if (hand !== q.hand && q.bx !== undefined && (!c || c.dz > .9)){ q.hand = hand; const w = loc(p, q.bx - hand * .75, q.bz); q.tx = w.x; q.tz = w.z; }
+      o.wait = 0; S.q[p] = o;
+    },
+    contact(p){
+      const b = S.b, q = S.pp[p]; if (b.h === p || (b.sv && b.bn === 0) || b.bn >= 2) return null;
+      const Lb = loc(p, b.x, b.z), Lq = loc(p, q.x, q.z); if (Lb.z > NZ) return null;
+      const spd = Math.abs(b.vz) * TTS, lat = players[p].conn ? .07 : 0;
+      const dz = Lb.z - Lq.z + spd * lat, dx = Lb.x - Lq.x;
+      if (Math.abs(dx) > 1.9 || dz > 2.6 || dz < -1.8 || b.y > 2.9) return null;
+      return {dz, dx, Lb, Lq};
     },
     toss(){ S.st = 'toss'; S.tossT = 0; S.cpuT = .53 + rnd(-.12, .12); if (chars[S.srv]) chars[S.srv].action('toss'); },
     shoot(i, L0, y0, tx, tz, T, margin){
@@ -378,7 +411,7 @@ export function host(PREFIX){
       const s = S.srv, tt = S.tossT, apex = 5.2 / G; if (tt < .18) return;
       if (chars[s]) chars[s].action('serve');
       const q = clamp(1 - Math.abs(tt - apex) / .45, 0, 1), b = S.b, L0 = loc(s, b.x, b.z), dirX = S.side ? 1 : -1;
-      let tx = dirX * (.6 + Math.random() * 2.4) + h * 1.2, tz = NZ + SL - .5 - (1 - pw) * 2.6;
+      let tx = dirX * clamp(1.9 + h * dirX * 1.6, .4, 3.7), tz = NZ + SL - .5 - (1 - pw) * 2.6;
       const err = 1 - q; tx += rnd(-1, 1) * err * 2.4; tz += rnd(-.3, 1) * err * 3.2;
       this.shoot(s, L0, b.y, tx, tz, 1.0 - .38 * pw * (.4 + .6 * q), q > .35 ? .12 : -1);
       S.st = 'rally'; b.sv = true; b.h = s; b.bn = 0; S.rally = 0;
@@ -386,24 +419,22 @@ export function host(PREFIX){
       if (!players[s].ai.on){ const pp = P(b.x, b.y + .4, b.z); pop(q > .8 ? 'Perfeito!' : tt < apex ? 'Cedo' : 'Tarde', pp.x, pp.y, q > .8 ? '#7dff9b' : '#fff'); }
       this.predict(1 - s);
     },
-    tryHit(p, pw, h, v, lob){
-      const b = S.b, q = S.pp[p]; if (b.h === p || (b.sv && b.bn === 0) || b.bn >= 2) return;
-      const Lb = loc(p, b.x, b.z), Lq = loc(p, q.x, q.z); if (Lb.z > NZ) return;
-      const spd = Math.abs(b.vz) * TTS, lat = players[p].conn ? .07 : 0;
-      const dz = Lb.z - Lq.z + spd * lat, dx = Lb.x - Lq.x;
-      if (Math.abs(dx) > 1.8 || dz > 2.4 || dz < -1.6 || b.y > 2.8) return;
-      const tau = clamp(dz / 2, -1, 1), hand = dx >= 0 ? 1 : -1, qual = 1 - Math.abs(tau - .1);
-      q.hand = hand;
-      let tx = clamp(-tau * hand * 3.4 + h * 1.0, -3.7, 3.7), tz, T;
-      if (lob || v > .6){ tz = CL - 1.6 + rnd(-.8, .5); T = 1.9 + rnd(0, .2); }
-      else { tz = CL - 1.3 - (1 - pw) * 6 + rnd(-.7, .7); T = 1.35 - .5 * pw; }
-      if (qual < .3){ tx += rnd(-2.5, 2.5); tz += rnd(-1, 3.5); }
-      this.shoot(p, Lb, Math.max(b.y, .25), tx, tz, T, qual < .25 ? -1 : .3 + (1 - pw) * .4);
-      b.h = p; b.bn = 0; b.sv = false; S.rally++;
-      send(p, {t: 'hit'}); shake = 1 + pw * 3; sparks(P(b.x, b.y, b.z), 8 + pw * 14);
-      if (!players[p].ai.on){ const pp = P(b.x, b.y + .5, b.z); pop(qual > .82 ? 'Perfeito!' : tau > 0 ? 'Cedo' : 'Tarde', pp.x, pp.y, qual > .82 ? '#7dff9b' : '#fff'); }
+    tryHit(p, o, c){
+      const b = S.b, q = S.pp[p], {dz, Lb, Lq} = c;
+      // qualidade do tempo: muito adiantado (guardado) ou atrasado reduz a precisão, mas não perde a bola
+      const qual = o.wait !== null ? 1 - clamp((o.wait - .22) / .4, 0, 1) * .7 : 1 - clamp((-dz - .25) / 1.4, 0, 1) * .75;
+      const err = 1 - qual;
+      // mira: para onde você apontava antes de balançar (alvo visível na quadra)
+      let tx = clamp(o.aim * HW * .9, -3.8, 3.8) + rnd(-1, 1) * err * 1.8, tz, T;
+      if (o.lob || o.v > .6){ tz = CL - 1.8 + rnd(-.5, .4); T = 1.9 + rnd(0, .2); }
+      else { tz = CL - 1.2 - (1 - o.pw) * 5.5 + rnd(-.35, .35) + err * rnd(-1, 2.2); T = 1.35 - .5 * o.pw; }
+      this.shoot(p, Lb, Math.max(b.y, .25), tx, tz, T, qual < .3 ? .05 : .3 + (1 - o.pw) * .4);
+      b.h = p; b.bn = 0; b.sv = false; S.rally++; S.q[p] = null;
+      send(p, {t: 'hit'}); shake = 1 + o.pw * 3; sparks(P(b.x, b.y, b.z), 8 + o.pw * 14);
+      if (!players[p].ai.on){ const pp = P(b.x, b.y + .5, b.z); pop(qual > .85 ? 'Perfeito!' : o.wait !== null ? 'Cedo' : 'Tarde', pp.x, pp.y, qual > .85 ? '#7dff9b' : '#fff'); }
       const back = loc(p, clamp(Lq.x * .3, -1.5, 1.5), -.6); q.tx = back.x; q.tz = back.z;
       this.predict(1 - p);
+      return true;
     },
     predict(r){
       const b = Object.assign({}, S.b), q = S.pp[r]; let bn = b.bn, best = null, bestD = 1e9;
@@ -414,7 +445,9 @@ export function host(PREFIX){
         if (bn === 1 && Lb.z < NZ - 1 && b.y > .35 && b.y < 1.6){ const dd = Math.abs(Lb.z + .6); if (dd < bestD){ bestD = dd; best = Lb; } }
       }
       if (!best){ const w = loc(r, 0, -.6); q.tx = w.x; q.tz = w.z; return; }
-      q.hand = best.x >= -.6 ? 1 : -1;
+      const Lq = loc(r, q.x, q.z);
+      q.hand = best.x - Lq.x > -.3 ? 1 : -1; // lado mais perto: forehand ou backhand
+      q.bx = best.x; q.bz = best.z;
       const w = loc(r, best.x - q.hand * .75, best.z); q.tx = w.x; q.tz = w.z;
       q.aiTau = Math.random() < .06 + S.rally * .012 ? -5 : rnd(-.25, .4);
     },
@@ -453,7 +486,7 @@ export function host(PREFIX){
         if (S.st === 'serve'){ b.y = 1.0; if (ai && s === 1 && S.t > 1.2) this.toss(); }
         else {
           S.tossT += d; b.y = 1.0 + 5.2 * S.tossT - G * S.tossT * S.tossT / 2;
-          if (ai && s === 1 && S.tossT >= S.cpuT) this.serveHit(rnd(.5, .9), rnd(-.5, .5));
+          if (ai && s === 1 && S.tossT >= S.cpuT) this.serveHit(rnd(.5, .9), rnd(-.8, .8));
           else if (S.tossT > 1.15){ S.st = 'serve'; S.t = 0; if (chars[s]) chars[s].act = null; }
         }
         return;
@@ -464,10 +497,16 @@ export function host(PREFIX){
         else if (ev === 1) this.bounce();
       }
       S.trail.push({x: b.x, y: b.y, z: b.z}); if (S.trail.length > 8) S.trail.shift();
+      [0, 1].forEach(p => { const o = S.q[p]; if (!o) return; o.wait += dt;
+        if (S.st !== 'rally' || b.h === p){ S.q[p] = null; return; }
+        const c = this.contact(p);
+        if (c && c.dz <= .35) this.tryHit(p, o, c);
+        else if (o.wait > .65 || (c && c.dz < -1.6)){ S.q[p] = null; const pp = P(S.pp[p].x, 1.6, S.pp[p].z); if (!players[p].ai.on) pop('Cedo demais', pp.x, pp.y); } });
       if (S.st === 'rally' && ai){
         const r = 1 - b.h; if (r === 1 && !(b.sv && b.bn === 0) && b.bn < 2){
           const q = S.pp[1], Lb = loc(1, b.x, b.z), Lq = loc(1, q.x, q.z), dz = Lb.z - Lq.z;
-          if (Lb.z < NZ && Math.abs(Lb.x - Lq.x) < 1.8 && dz < 2.4 && dz > -1.6 && dz / 2 <= q.aiTau){ if (chars[1]) chars[1].action(Lb.x - Lq.x >= 0 ? 'fore' : 'back'); this.tryHit(1, rnd(.35, .85), rnd(-.6, .6), 0, Math.random() < .08); }
+          const c = this.contact(1);
+          if (c && dz / 2 <= q.aiTau){ if (chars[1]) chars[1].action(q.hand > 0 ? 'fore' : 'back'); this.tryHit(1, {pw: rnd(.35, .85), v: 0, lob: Math.random() < .08, aim: rnd(-.85, .85), wait: null}, c); }
         }
       }
       if (S.st === 'rally' && (Math.abs(b.x) > 20 || b.z < -15 || b.z > CL + 15)) this.point(b.bn >= 1 ? b.h : 1 - b.h, b.bn >= 1 ? 'Ponto!' : 'Fora!');
@@ -658,6 +697,7 @@ export function host(PREFIX){
         if (Math.hypot(cx - pl.cx, cy - pl.cy) > 2.5) pl.cmt = tn;
         pl.cx = cx; pl.cy = cy; pl.ch.push({t: tn, x: cx, y: cy}); while (pl.ch.length > 30) pl.ch.shift();
         if (!pl.raw.k) pl.tx = clamp(pl.nx * 1.1, -1.1, 1.1);
+        pl.nh.push({t: tn, x: pl.nx}); while (pl.nh.length > 40) pl.nh.shift();
       } else if (pl.conn){
         const ax = (pl.btn.R ? 1 : 0) - (pl.btn.L ? 1 : 0);
         if (!uiMode()) pl.dp = clamp(pl.dp + ax * 2.2 * dt, -1.1, 1.1);
@@ -715,6 +755,11 @@ export function host(PREFIX){
       ball.x = s * (players[server].px + .02); ball.y = .3 + Math.sin(tNow * 5) * .02; ball.z = server ? L + .15 : -.15; ball.h = server;
     } else if (phase === 'rally'){
       const n = 2; for (let i = 0; i < n; i++) step(dt * TS / n);
+      players.forEach((pl, i) => { if (!pl.q || pl.ai.on) return; pl.q.t += dt;
+        if (phase !== 'rally' || ball.h !== 1 - i){ pl.q = null; return; }
+        pl.hitX = histAt(pl, pl.conn ? 60 : 20); const zl = i ? L - ball.z : ball.z;
+        if (canHit(i) && zl < .2) doHit(i, pl.q.pw, pl.q.h, pl.q.hd, pl.q.t);
+        else if (pl.q.t > .55){ pl.q = null; } });
     } else if (phase === 'point'){
       timer += dt; step(dt * TS * .6);
       if (timer > 1.8){ if (winner >= 0) gameOver(nm(winner) + ' venceu!', winner); else { resetServe(); phase = 'serve'; timer = 0; } }
@@ -839,7 +884,9 @@ export function host(PREFIX){
     });
     const bm = new THREE.Mesh(new THREE.SphereGeometry(.065, 16, 12), Mat('#d7f542', {roughness: .5, emissive: '#2a3300'})); bm.castShadow = true; s.add(bm);
     const bl = blob(.12); s.add(bl);
-    return {s, bm, bl, box2, marks: mkMarks(s), trail: mkTrail(s, .065, '#e6ff78')};
+    const aimR = new THREE.Mesh(new THREE.RingGeometry(.45, .62, 32), new THREE.MeshBasicMaterial({color: '#ff3d5a', transparent: true, opacity: .85, depthWrite: false})); aimR.rotation.x = -Math.PI / 2; aimR.renderOrder = 4; s.add(aimR);
+    const aimD = new THREE.Mesh(new THREE.CircleGeometry(.14, 20), new THREE.MeshBasicMaterial({color: '#ff3d5a', depthWrite: false})); aimD.rotation.x = -Math.PI / 2; aimD.renderOrder = 4; s.add(aimD);
+    return {s, bm, bl, box2, aimR, aimD, marks: mkMarks(s), trail: mkTrail(s, .065, '#e6ff78')};
   }
   function syncTennis(dt){
     const w = WT || (WT = buildTennis()), s = w.s, q0 = S.pp[0], q1 = S.pp[1], b = S.b;
@@ -850,6 +897,13 @@ export function host(PREFIX){
     w.bm.position.set(b.x, b.y, -b.z); w.bl.position.set(b.x, .004, -b.z); w.bl.scale.setScalar(1 + b.y * .4);
     const sv = S.st === 'serve' || S.st === 'toss'; w.box2.visible = sv;
     if (sv){ const sgn = (S.srv === 0 ? 1 : -1) * (S.side ? 1 : -1), z0 = S.srv === 0 ? NZ : NZ - SL; w.box2.position.set(sgn * HW / 2, .005, -(z0 + SL / 2)); }
+    // alvo da mira do J1 (para onde a bola vai)
+    const human = !players[0].ai.on, a0 = aimOf(0, 0);
+    let ax = null, az = 0;
+    if (human && S.st === 'rally' && (b.h === 1 || S.q[0])){ ax = clamp(a0 * HW * .9, -3.8, 3.8); az = CL - 3.8; }
+    else if (human && (S.st === 'serve' || S.st === 'toss') && S.srv === 0){ const dirX = S.side ? 1 : -1; ax = dirX * clamp(1.9 + a0 * dirX * 1.6, .4, 3.7); az = NZ + SL - 1.6; }
+    w.aimR.visible = w.aimD.visible = ax !== null;
+    if (ax !== null){ const pu = 1 + Math.sin(tNow * 6) * .08; w.aimR.position.set(ax, .02, -az); w.aimR.scale.setScalar(pu); w.aimD.position.set(ax, .021, -az); }
     syncTrail(w.trail, S.trail, S.st === 'rally'); syncMarks(w.marks);
     return s;
   }
@@ -1256,7 +1310,7 @@ export function host(PREFIX){
     if (hots[focus] && hots[focus].nofocus) navFocus('R');
   }
 
-  if (new URLSearchParams(location.search).has('dev')) window.SPORTEC = {players, launch, requestGame, swing, onBtn, startGame, enterCustom, chars, looks, get S(){ return S; }, get phase(){ return phase; }, get calOn(){ return calOn; }, get calStep(){ return calStep; }, onData, get ready(){ return ready3d; }, setTab: k => { custTab = k; }};
+  if (new URLSearchParams(location.search).has('dev')) window.SPORTEC = {players, launch, requestGame, swing, onBtn, startGame, enterCustom, chars, looks, get S(){ return S; }, get phase(){ return phase; }, get calOn(){ return calOn; }, get calStep(){ return calStep; }, onData, get ready(){ return ready3d; }, get msg(){ return msg; }, aimOf, setTab: k => { custTab = k; }};
 
   let last = now();
   (function loop(t){ const dt = Math.min(.04, Math.max(0, (t - last) / 1000)); last = t; update(dt); render3d(dt); render2d(); requestAnimationFrame(loop); })(last);
